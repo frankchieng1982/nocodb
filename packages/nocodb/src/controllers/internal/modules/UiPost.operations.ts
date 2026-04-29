@@ -149,6 +149,7 @@ export class UiPostOperations
     'convertLinkToV2' as const,
     'dataImportPreview' as const,
     'dataImportPrecheck' as const,
+    'dataImportExportFailedRows' as const,
     'dataImportFile' as const,
   ];
   httpMethod = 'POST' as const;
@@ -733,6 +734,25 @@ export class UiPostOperations
           options: payload.options,
           req,
         });
+      case 'dataImportExportFailedRows': {
+        const result = await this.dataImportPrecheckService.exportFailedRowsToCsv(context, {
+          baseId: req.query.baseId as string,
+          sourceId: payload.sourceId,
+          importType: payload.importType || 'csv',
+          attachment: payload.attachment,
+          sheets: payload.sheets,
+          parserConfig: payload.parserConfig,
+          options: payload.options,
+          includeErrors: payload.includeErrors,
+          sheetIndex: payload.sheetIndex,
+          req,
+        });
+        return {
+          csvContent: result.csvContent,
+          fileName: result.fileName,
+          totalFailedRows: result.totalFailedRows,
+        };
+      }
       case 'dataImportFile':
         return await this.dataImportService.importFile(context, {
           baseId: req.query.baseId as string,

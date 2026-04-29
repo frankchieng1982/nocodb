@@ -118,3 +118,26 @@ export interface ImportPreCheckOptions {
   checkFilterRules?: boolean;
   detectUpdates?: boolean;
 }
+
+export interface FailedRowWithErrors {
+  rowNumber: number;
+  rowData: Record<string, any>;
+  errors: ImportPreCheckError[];
+}
+
+export interface ImportPreCheckFailedRowsExport {
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  url: string;
+}
+
+export interface ImportPreCheckFailedRowsRequest {
+  attachment: Record<string, any>;
+  importType: FileImportType;
+  parserConfig?: FileImportParserConfig;
+  sheets: FileImportSheet[];
+  sheetIndex?: number;
+  options?: ImportPreCheckOptions;
+  includeErrors?: boolean;
+}

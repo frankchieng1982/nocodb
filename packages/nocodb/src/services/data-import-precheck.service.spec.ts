@@ -459,4 +459,193 @@ describe('DataImportPrecheckService', () => {
       expect(validatorPrototype.validateFieldType('', UITypes.Duration, column)).toBeNull();
     });
   });
+
+  describe('Unique field handling - empty values', () => {
+    it('should not trigger unique constraint violation when unique value is null', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.normalizeUniqueValue(null, UITypes.Email)).toBeNull();
+      expect(validatorPrototype.normalizeUniqueValue(undefined, UITypes.Email)).toBeNull();
+      expect(validatorPrototype.normalizeUniqueValue('', UITypes.Email)).toBe('');
+    });
+
+    it('should handle unique values that are numbers 0', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.normalizeUniqueValue(0, UITypes.Number)).toBe(0);
+      expect(validatorPrototype.normalizeUniqueValue('0', UITypes.Number)).toBe(0);
+    });
+
+    it('should handle unique values that are boolean false', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.normalizeUniqueValue(false, UITypes.Checkbox)).toBe(false);
+      expect(validatorPrototype.normalizeUniqueValue('false', UITypes.Checkbox)).toBe(false);
+    });
+  });
+
+  describe('formatErrorType', () => {
+    it('should format error types to readable labels', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.formatErrorType(ImportPreCheckErrorType.REQUIRED_FIELD_MISSING)).toBe('Required Field Missing');
+      expect(validatorPrototype.formatErrorType(ImportPreCheckErrorType.FIELD_TYPE_MISMATCH)).toBe('Field Type Mismatch');
+      expect(validatorPrototype.formatErrorType(ImportPreCheckErrorType.UNIQUE_CONSTRAINT_VIOLATION)).toBe('Unique Constraint Violation');
+      expect(validatorPrototype.formatErrorType(ImportPreCheckErrorType.FILTER_RULE_VIOLATION)).toBe('Filter Rule Violation');
+      expect(validatorPrototype.formatErrorType(ImportPreCheckErrorType.INVALID_VALUE)).toBe('Invalid Value');
+    });
+
+    it('should return the original error type if not recognized', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.formatErrorType('unknown_error_type')).toBe('unknown_error_type');
+    });
+  });
+
+  describe('generateFailedRowsCsvContent', () => {
+    it('should generate CSV content with original row data and errors', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      
+      const spec: any = {
+        columns: [
+          { column_name: 'id', title: 'ID' },
+          { column_name: 'name', title: 'Name' },
+          { column_name: 'email', title: 'Email' },
+        ],
+      };
+
+      const failedRows: any[] = [
+        {
+          rowNumber: 1,
+          originalRow: { id: '1', name: 'John', email: 'invalid-email' },
+          mappedRow: { id: '1', name: 'John', email: 'invalid-email' },
+          errors: [
+            {
+              rowNumber: 1,
+              columnName: 'Email',
+              errorType: ImportPreCheckErrorType.FIELD_TYPE_MISMATCH,
+              message: 'Invalid email format: invalid-email',
+              value: 'invalid-email',
+            },
+          ],
+        },
+        {
+          rowNumber: 2,
+          originalRow: { id: '2', name: '', email: 'jane@example.com' },
+          mappedRow: { id: '2', name: '', email: 'jane@example.com' },
+          errors: [
+            {
+              rowNumber: 2,
+              columnName: 'Name',
+              errorType: ImportPreCheckErrorType.REQUIRED_FIELD_MISSING,
+              message: "Required field 'Name' is missing or empty",
+              value: '',
+            },
+          ],
+        },
+      ];
+
+      const csvContent = validatorPrototype.generateFailedRowsCsvContent(spec, failedRows, true);
+
+      expect(csvContent).toContain('ID,Name,Email,__errors__');
+      expect(csvContent).toContain('1,John,invalid-email,');
+      expect(csvContent).toContain('[Email] Field Type Mismatch: Invalid email format');
+      expect(csvContent).toContain('2,,"",');
+      expect(csvContent).toContain('[Name] Required Field Missing: Required field \'Name\'');
+    });
+
+    it('should generate CSV without error column when includeErrors is false', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      
+      const spec: any = {
+        columns: [
+          { column_name: 'id', title: 'ID' },
+          { column_name: 'name', title: 'Name' },
+        ],
+      };
+
+      const failedRows: any[] = [
+        {
+          rowNumber: 1,
+          originalRow: { id: '1', name: 'John' },
+          mappedRow: { id: '1', name: 'John' },
+          errors: [],
+        },
+      ];
+
+      const csvContent = validatorPrototype.generateFailedRowsCsvContent(spec, failedRows, false);
+
+      expect(csvContent).toContain('ID,Name');
+      expect(csvContent).not.toContain('__errors__');
+    });
+
+    it('should handle null/undefined values in rows', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      
+      const spec: any = {
+        columns: [
+          { column_name: 'id', title: 'ID' },
+          { column_name: 'optional', title: 'Optional' },
+        ],
+      };
+
+      const failedRows: any[] = [
+        {
+          rowNumber: 1,
+          originalRow: { id: '1', optional: null },
+          mappedRow: { id: '1', optional: null },
+          errors: [],
+        },
+        {
+          rowNumber: 2,
+          originalRow: { id: '2', optional: undefined },
+          mappedRow: { id: '2', optional: undefined },
+          errors: [],
+        },
+      ];
+
+      const csvContent = validatorPrototype.generateFailedRowsCsvContent(spec, failedRows, false);
+
+      expect(csvContent).toContain('ID,Optional');
+      expect(csvContent).toContain('1,');
+      expect(csvContent).toContain('2,');
+    });
+  });
+
+  describe('validateFieldType - Unique and Required combinations', () => {
+    it('should pass type validation for unique field with null value (when not required)', () => {
+      const column = {
+        column_name: 'email',
+        title: 'Email',
+        uidt: UITypes.Email,
+        un: true,
+        rqd: false,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType(null, UITypes.Email, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(undefined, UITypes.Email, column)).toBeNull();
+    });
+
+    it('should pass type validation for valid unique field value', () => {
+      const column = {
+        column_name: 'email',
+        title: 'Email',
+        uidt: UITypes.Email,
+        un: true,
+        rqd: false,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('test@example.com', UITypes.Email, column)).toBeNull();
+    });
+
+    it('should fail type validation for invalid unique field value', () => {
+      const column = {
+        column_name: 'email',
+        title: 'Email',
+        uidt: UITypes.Email,
+        un: true,
+        rqd: false,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('invalid-email', UITypes.Email, column)).toContain('Invalid email format');
+    });
+  });
 });

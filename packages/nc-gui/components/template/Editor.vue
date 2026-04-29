@@ -132,6 +132,8 @@ const importingTableTips = ref<Record<string, number>>({})
 
 const precheckLoading = ref(false)
 
+const exportingFailedRows = ref(false)
+
 const showPrecheckResult = ref(false)
 
 interface PrecheckSheetResult {
@@ -789,6 +791,107 @@ function cancelPrecheck() {
   precheckResult.value = null
 }
 
+async function exportFailedRowsToCsv() {
+  exportingFailedRows.value = true
+
+  try {
+    const groups = new Map<any, typeof data.tables>()
+    for (const table of data.tables) {
+      const key = table._serverAttachment
+      if (!groups.has(key)) groups.set(key, [] as any)
+      groups.get(key)!.push(table)
+    }
+
+    const parserCfg = {
+      firstRowAsHeaders:
+        quickImportType === 'excel' || quickImportType === 'csv' ? parserConfig?.firstRowAsHeaders ?? true : false,
+      normalizeNested: quickImportType === 'json' ? parserConfig?.normalizeNested ?? true : false,
+      maxRowsToParse,
+      autoSelectFieldTypes: parserConfig?.autoSelectFieldTypes ?? true,
+    }
+
+    for (const [attachment, tables] of groups) {
+      const sheets: any[] = []
+
+      for (const table of tables) {
+        if (importDataOnly) {
+          const errors = getErrorByTableName(table.table_name)
+          if (errors.length) throw new Error(errors[0])
+        }
+
+        sheets.push({
+          sheetName: table._sheetName,
+          tableName: table.table_name,
+          tableId: importDataOnly ? meta.value?.id : undefined,
+          columns: (table.columns as any[])
+            ?.filter((c) => !('selected' in c) || c.selected)
+            .map((c) => ({
+              title: c.title,
+              column_name: c.column_name,
+              uidt: c.uidt,
+              key: c.key,
+              meta: c.meta,
+              dtxp: c.dtxp,
+              path: c.path,
+            })),
+          columnMapping: importDataOnly
+            ? srcDestMapping.value[table.table_name]?.map((m: any) => ({
+                sourceCn: m.srcCn,
+                destCn: m.destCn,
+                enabled: m.enabled,
+              }))
+            : undefined,
+        })
+      }
+
+      const result = (await $api.internal.postOperation(
+        activeWorkspace.value?.id,
+        base.value.id,
+        { operation: 'dataImportExportFailedRows' },
+        {
+          sourceId: sourceId || base.value?.sources?.[0]?.id,
+          importType: quickImportType,
+          attachment,
+          parserConfig: parserCfg,
+          sheets,
+          options: {
+            viewId,
+            checkUniqueConstraints: true,
+            checkFilterRules: true,
+            detectUpdates: true,
+          },
+          includeErrors: true,
+        },
+      )) as {
+        csvContent: string
+        fileName: string
+        totalFailedRows: number
+      }
+
+      if (result && result.csvContent) {
+        const blob = new Blob([result.csvContent], { type: 'text/csv;charset=utf-8;' })
+        const link = document.createElement('a')
+        const url = URL.createObjectURL(blob)
+        link.setAttribute('href', url)
+        link.setAttribute('download', result.fileName || 'failed_rows.csv')
+        link.style.visibility = 'hidden'
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+
+        message.success(`Exported ${result.totalFailedRows} failed rows`)
+      } else {
+        message.info('No failed rows to export')
+      }
+    }
+  } catch (e: any) {
+    message.error(e?.message || 'Failed to export failed rows')
+  } finally {
+    exportingFailedRows.value = false
+  }
+}
+
 function getErrorTypeLabel(errorType: string): string {
   const labels: Record<string, string> = {
     required_field_missing: 'Required Field Missing',
@@ -1418,6 +1521,15 @@ function getErrorByTableName(tableName: string) {
             <h3 class="text-base font-semibold text-nc-content-gray">
               Error Summary
             </h3>
+            <NcButton
+              type="text"
+              size="small"
+              :loading="exportingFailedRows"
+              @click="exportFailedRowsToCsv"
+            >
+              <GeneralIcon icon="download" class="w-4 h-4 mr-1" />
+              Download Failed Rows
+            </NcButton>
           </div>
 
           <div
