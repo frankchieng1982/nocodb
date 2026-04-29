@@ -32,6 +32,7 @@ import { JobTypes } from '~/interface/Jobs';
 import { NocoJobsService } from '~/services/noco-jobs.service';
 import { ExtensionsService } from '~/services/extensions.service';
 import { DataImportService } from '~/services/data-import.service';
+import { DataImportPrecheckService } from '~/services/data-import-precheck.service';
 
 @Injectable()
 export class UiPostOperations
@@ -61,6 +62,7 @@ export class UiPostOperations
     protected readonly nocoJobsService: NocoJobsService,
     protected extensionsService: ExtensionsService,
     protected dataImportService: DataImportService,
+    protected dataImportPrecheckService: DataImportPrecheckService,
   ) {}
   operations = [
     'tableUpdate' as const,
@@ -146,6 +148,7 @@ export class UiPostOperations
     'listViewUpdate' as const,
     'convertLinkToV2' as const,
     'dataImportPreview' as const,
+    'dataImportPrecheck' as const,
     'dataImportFile' as const,
   ];
   httpMethod = 'POST' as const;
@@ -718,6 +721,17 @@ export class UiPostOperations
           importType: payload.importType || 'csv',
           attachment: payload.attachment,
           parserConfig: payload.parserConfig,
+        });
+      case 'dataImportPrecheck':
+        return await this.dataImportPrecheckService.precheck(context, {
+          baseId: req.query.baseId as string,
+          sourceId: payload.sourceId,
+          importType: payload.importType || 'csv',
+          attachment: payload.attachment,
+          sheets: payload.sheets,
+          parserConfig: payload.parserConfig,
+          options: payload.options,
+          req,
         });
       case 'dataImportFile':
         return await this.dataImportService.importFile(context, {
