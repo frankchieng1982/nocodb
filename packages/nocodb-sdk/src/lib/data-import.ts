@@ -71,3 +71,50 @@ export interface ImportPreviewSheet {
 export interface ImportPreviewResponse {
   sheets: ImportPreviewSheet[];
 }
+
+export enum ImportPreCheckErrorType {
+  REQUIRED_FIELD_MISSING = 'required_field_missing',
+  FIELD_TYPE_MISMATCH = 'field_type_mismatch',
+  UNIQUE_CONSTRAINT_VIOLATION = 'unique_constraint_violation',
+  FILTER_RULE_VIOLATION = 'filter_rule_violation',
+  INVALID_VALUE = 'invalid_value',
+}
+
+export interface ImportPreCheckError {
+  rowNumber: number;
+  columnName?: string;
+  errorType: ImportPreCheckErrorType;
+  message: string;
+  value?: any;
+}
+
+export interface ImportPreCheckSheetResult {
+  sheetName?: string;
+  tableId?: string;
+  tableName?: string;
+  totalRows: number;
+  rowsToInsert: number;
+  rowsToUpdate: number;
+  rowsFailed: number;
+  errors: ImportPreCheckError[];
+  errorSummary: {
+    requiredFieldMissing: number;
+    fieldTypeMismatch: number;
+    uniqueConstraintViolation: number;
+    filterRuleViolation: number;
+    invalidValue: number;
+  };
+}
+
+export interface ImportPreCheckResult {
+  sheets: ImportPreCheckSheetResult[];
+  canProceed: boolean;
+  viewId?: string;
+}
+
+export interface ImportPreCheckOptions {
+  viewId?: string;
+  checkUniqueConstraints?: boolean;
+  checkFilterRules?: boolean;
+  detectUpdates?: boolean;
+}
