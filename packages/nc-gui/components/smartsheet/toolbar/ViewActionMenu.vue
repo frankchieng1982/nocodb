@@ -843,6 +843,7 @@ defineOptions({
       :import-type="tp"
       :base-id="table.base_id"
       :source-id="currentSourceId"
+      :view-id="view.id"
     />
   </template>
 </template>

@@ -27,6 +27,7 @@ interface Props {
   baseId: string
   sourceId: string
   tableIcon?: string
+  viewId?: string
 }
 
 interface Option {
@@ -45,6 +46,7 @@ const {
   options,
   baseId,
   sourceId,
+  viewId,
 } = defineProps<Props>()
 
 const emit = defineEmits(['import', 'error', 'change'])
@@ -127,6 +129,46 @@ const isImporting = ref(false)
 const importingTips = ref<Record<string, string>>({})
 
 const importingTableTips = ref<Record<string, number>>({})
+
+const precheckLoading = ref(false)
+
+const exportingFailedRows = ref(false)
+
+const showPrecheckResult = ref(false)
+
+interface PrecheckSheetResult {
+  sheetName?: string
+  tableId?: string
+  tableName?: string
+  totalRows: number
+  rowsToInsert: number
+  rowsToUpdate: number
+  rowsFailed: number
+  errors: {
+    rowNumber: number
+    columnName?: string
+    errorType: string
+    message: string
+    value?: any
+  }[]
+  errorSummary: {
+    requiredFieldMissing: number
+    fieldTypeMismatch: number
+    uniqueConstraintViolation: number
+    filterRuleViolation: number
+    invalidValue: number
+  }
+}
+
+interface PrecheckResult {
+  sheets: PrecheckSheetResult[]
+  canProceed: boolean
+  viewId?: string
+}
+
+const precheckResult = ref<PrecheckResult | null>(null)
+
+const expandedErrorRows = ref<Set<number>>(new Set())
 
 const formError = ref()
 
@@ -636,7 +678,103 @@ async function importViaJob() {
   }
 }
 
-async function importTemplate() {
+async function precheckImport() {
+  precheckLoading.value = true
+  expansionPanel.value = []
+
+  try {
+    if (!importDataOnly) await validate()
+
+    const parserCfg = {
+      firstRowAsHeaders:
+        quickImportType === 'excel' || quickImportType === 'csv' ? parserConfig?.firstRowAsHeaders ?? true : false,
+      normalizeNested: quickImportType === 'json' ? parserConfig?.normalizeNested ?? true : false,
+      maxRowsToParse,
+      autoSelectFieldTypes: parserConfig?.autoSelectFieldTypes ?? true,
+    }
+
+    const groups = new Map<any, typeof data.tables>()
+    for (const table of data.tables) {
+      const key = table._serverAttachment
+      if (!groups.has(key)) groups.set(key, [] as any)
+      groups.get(key)!.push(table)
+    }
+
+    let allPrecheckResult: PrecheckResult | null = null
+
+    for (const [attachment, tables] of groups) {
+      const sheets: any[] = []
+
+      for (const table of tables) {
+        if (importDataOnly) {
+          const errors = getErrorByTableName(table.table_name)
+          if (errors.length) throw new Error(errors[0])
+        }
+
+        sheets.push({
+          sheetName: table._sheetName,
+          tableName: table.table_name,
+          tableId: importDataOnly ? meta.value?.id : undefined,
+          columns: (table.columns as any[])
+            ?.filter((c) => !('selected' in c) || c.selected)
+            .map((c) => ({
+              title: c.title,
+              column_name: c.column_name,
+              uidt: c.uidt,
+              key: c.key,
+              meta: c.meta,
+              dtxp: c.dtxp,
+              path: c.path,
+            })),
+          columnMapping: importDataOnly
+            ? srcDestMapping.value[table.table_name]?.map((m: any) => ({
+                sourceCn: m.srcCn,
+                destCn: m.destCn,
+                enabled: m.enabled,
+              }))
+            : undefined,
+        })
+      }
+
+      const result = (await $api.internal.postOperation(
+        activeWorkspace.value?.id,
+        base.value.id,
+        { operation: 'dataImportPrecheck' },
+        {
+          sourceId: sourceId || base.value?.sources?.[0]?.id,
+          importType: quickImportType,
+          attachment,
+          parserConfig: parserCfg,
+          sheets,
+          options: {
+            viewId,
+            checkUniqueConstraints: true,
+            checkFilterRules: true,
+            detectUpdates: true,
+          },
+        },
+      )) as PrecheckResult
+
+      if (!allPrecheckResult) {
+        allPrecheckResult = result
+      } else {
+        allPrecheckResult.sheets = [...allPrecheckResult.sheets, ...result.sheets]
+      }
+    }
+
+    precheckResult.value = allPrecheckResult
+    showPrecheckResult.value = true
+    expandedErrorRows.value.clear()
+  } catch (e: any) {
+    message.error(e?.message || 'Pre-check failed')
+    throw e
+  } finally {
+    precheckLoading.value = false
+  }
+}
+
+async function confirmImport() {
+  showPrecheckResult.value = false
   await importViaJob()
 
   if (!data.tables?.length) return
@@ -646,6 +784,150 @@ async function importTemplate() {
   if (!toBeNavigatedTable) return
 
   openTable(toBeNavigatedTable)
+}
+
+function cancelPrecheck() {
+  showPrecheckResult.value = false
+  precheckResult.value = null
+}
+
+async function exportFailedRowsToCsv() {
+  exportingFailedRows.value = true
+
+  try {
+    const groups = new Map<any, typeof data.tables>()
+    for (const table of data.tables) {
+      const key = table._serverAttachment
+      if (!groups.has(key)) groups.set(key, [] as any)
+      groups.get(key)!.push(table)
+    }
+
+    const parserCfg = {
+      firstRowAsHeaders:
+        quickImportType === 'excel' || quickImportType === 'csv' ? parserConfig?.firstRowAsHeaders ?? true : false,
+      normalizeNested: quickImportType === 'json' ? parserConfig?.normalizeNested ?? true : false,
+      maxRowsToParse,
+      autoSelectFieldTypes: parserConfig?.autoSelectFieldTypes ?? true,
+    }
+
+    for (const [attachment, tables] of groups) {
+      const sheets: any[] = []
+
+      for (const table of tables) {
+        if (importDataOnly) {
+          const errors = getErrorByTableName(table.table_name)
+          if (errors.length) throw new Error(errors[0])
+        }
+
+        sheets.push({
+          sheetName: table._sheetName,
+          tableName: table.table_name,
+          tableId: importDataOnly ? meta.value?.id : undefined,
+          columns: (table.columns as any[])
+            ?.filter((c) => !('selected' in c) || c.selected)
+            .map((c) => ({
+              title: c.title,
+              column_name: c.column_name,
+              uidt: c.uidt,
+              key: c.key,
+              meta: c.meta,
+              dtxp: c.dtxp,
+              path: c.path,
+            })),
+          columnMapping: importDataOnly
+            ? srcDestMapping.value[table.table_name]?.map((m: any) => ({
+                sourceCn: m.srcCn,
+                destCn: m.destCn,
+                enabled: m.enabled,
+              }))
+            : undefined,
+        })
+      }
+
+      const result = (await $api.internal.postOperation(
+        activeWorkspace.value?.id,
+        base.value.id,
+        { operation: 'dataImportExportFailedRows' },
+        {
+          sourceId: sourceId || base.value?.sources?.[0]?.id,
+          importType: quickImportType,
+          attachment,
+          parserConfig: parserCfg,
+          sheets,
+          options: {
+            viewId,
+            checkUniqueConstraints: true,
+            checkFilterRules: true,
+            detectUpdates: true,
+          },
+          includeErrors: true,
+        },
+      )) as {
+        csvContent: string
+        fileName: string
+        totalFailedRows: number
+      }
+
+      if (result && result.csvContent) {
+        const blob = new Blob([result.csvContent], { type: 'text/csv;charset=utf-8;' })
+        const link = document.createElement('a')
+        const url = URL.createObjectURL(blob)
+        link.setAttribute('href', url)
+        link.setAttribute('download', result.fileName || 'failed_rows.csv')
+        link.style.visibility = 'hidden'
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+
+        message.success(`Exported ${result.totalFailedRows} failed rows`)
+      } else {
+        message.info('No failed rows to export')
+      }
+    }
+  } catch (e: any) {
+    message.error(e?.message || 'Failed to export failed rows')
+  } finally {
+    exportingFailedRows.value = false
+  }
+}
+
+function getErrorTypeLabel(errorType: string): string {
+  const labels: Record<string, string> = {
+    required_field_missing: 'Required Field Missing',
+    field_type_mismatch: 'Field Type Mismatch',
+    unique_constraint_violation: 'Unique Constraint Violation',
+    filter_rule_violation: 'Filter Rule Violation',
+    invalid_value: 'Invalid Value',
+  }
+  return labels[errorType] || errorType
+}
+
+function getErrorTypeColor(errorType: string): string {
+  const colors: Record<string, string> = {
+    required_field_missing: 'text-nc-content-orange',
+    field_type_mismatch: 'text-nc-content-red-dark',
+    unique_constraint_violation: 'text-nc-content-red-dark',
+    filter_rule_violation: 'text-nc-content-orange',
+    invalid_value: 'text-nc-content-red-dark',
+  }
+  return colors[errorType] || 'text-nc-content-red-dark'
+}
+
+function toggleErrorRow(rowNumber: number) {
+  if (expandedErrorRows.value.has(rowNumber)) {
+    expandedErrorRows.value.delete(rowNumber)
+  } else {
+    expandedErrorRows.value.add(rowNumber)
+  }
+}
+
+function countTotal(sheets: PrecheckSheetResult[], key: keyof PrecheckSheetResult): number {
+  return sheets.reduce((sum, s) => sum + (s[key] as number), 0)
+}
+
+async function importTemplate() {
+  await precheckImport()
 }
 
 function mapDefaultColumns() {
@@ -1171,6 +1453,255 @@ function getErrorByTableName(tableName: string) {
         </a-collapse>
       </a-form>
     </a-card>
+
+    <a-modal
+      v-model:open="showPrecheckResult"
+      title="Import Pre-check Results"
+      :width="720"
+      :footer="null"
+      :closable="true"
+      @cancel="cancelPrecheck"
+    >
+      <div v-if="precheckResult" class="space-y-6">
+        <div class="grid grid-cols-4 gap-4">
+          <div
+            class="bg-nc-bg-gray-extralight rounded-lg p-4 text-center"
+          >
+            <div class="text-2xl font-bold text-nc-content-gray">
+              {{ countTotal(precheckResult.sheets, 'totalRows') }}
+            </div>
+            <div class="text-sm text-nc-content-gray-subtle">
+              Total Rows
+            </div>
+          </div>
+          <div
+            class="bg-green-50 rounded-lg p-4 text-center"
+          >
+            <div class="text-2xl font-bold text-green-700">
+              {{ countTotal(precheckResult.sheets, 'rowsToInsert') }}
+            </div>
+            <div class="text-sm text-green-600">
+              Rows to Insert
+            </div>
+          </div>
+          <div
+            class="bg-blue-50 rounded-lg p-4 text-center"
+          >
+            <div class="text-2xl font-bold text-blue-700">
+              {{ countTotal(precheckResult.sheets, 'rowsToUpdate') }}
+            </div>
+            <div class="text-sm text-blue-600">
+              Rows to Update
+            </div>
+          </div>
+          <div
+            class="rounded-lg p-4 text-center"
+            :class="countTotal(precheckResult.sheets, 'rowsFailed') > 0 ? 'bg-red-50' : 'bg-nc-bg-gray-extralight'"
+          >
+            <div
+              class="text-2xl font-bold"
+              :class="countTotal(precheckResult.sheets, 'rowsFailed') > 0 ? 'text-red-700' : 'text-nc-content-gray'"
+            >
+              {{ countTotal(precheckResult.sheets, 'rowsFailed') }}
+            </div>
+            <div
+              class="text-sm"
+              :class="countTotal(precheckResult.sheets, 'rowsFailed') > 0 ? 'text-red-600' : 'text-nc-content-gray-subtle'"
+            >
+              Failed Rows
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-if="countTotal(precheckResult.sheets, 'rowsFailed') > 0"
+          class="space-y-4"
+        >
+          <div class="flex items-center justify-between">
+            <h3 class="text-base font-semibold text-nc-content-gray">
+              Error Summary
+            </h3>
+            <NcButton
+              type="text"
+              size="small"
+              :loading="exportingFailedRows"
+              @click="exportFailedRowsToCsv"
+            >
+              <GeneralIcon icon="download" class="w-4 h-4 mr-1" />
+              Download Failed Rows
+            </NcButton>
+          </div>
+
+          <div
+            v-for="sheet of precheckResult.sheets"
+            :key="sheet.tableId || sheet.sheetName"
+            class="border border-nc-border-gray-medium rounded-lg"
+          >
+            <div
+              class="px-4 py-3 bg-nc-bg-gray-extralight border-b border-nc-border-gray-medium flex items-center justify-between"
+            >
+              <span class="font-medium text-nc-content-gray">
+                {{ sheet.tableName || sheet.sheetName }}
+              </span>
+              <span
+                class="text-sm"
+                :class="sheet.rowsFailed > 0 ? 'text-red-600' : 'text-nc-content-gray-subtle'"
+              >
+                {{ sheet.rowsFailed }} failed row{{ sheet.rowsFailed !== 1 ? 's' : '' }}
+              </span>
+            </div>
+
+            <div
+              v-if="sheet.errorSummary"
+              class="px-4 py-2 grid grid-cols-5 gap-2 text-sm border-b border-nc-border-gray-medium"
+            >
+              <div
+                v-if="sheet.errorSummary.requiredFieldMissing > 0"
+                class="flex flex-col items-center p-2 bg-orange-50 rounded"
+              >
+                <span class="font-bold text-orange-700">
+                  {{ sheet.errorSummary.requiredFieldMissing }}
+                </span>
+                <span class="text-xs text-orange-600">Required</span>
+              </div>
+              <div
+                v-if="sheet.errorSummary.fieldTypeMismatch > 0"
+                class="flex flex-col items-center p-2 bg-red-50 rounded"
+              >
+                <span class="font-bold text-red-700">
+                  {{ sheet.errorSummary.fieldTypeMismatch }}
+                </span>
+                <span class="text-xs text-red-600">Type</span>
+              </div>
+              <div
+                v-if="sheet.errorSummary.uniqueConstraintViolation > 0"
+                class="flex flex-col items-center p-2 bg-red-50 rounded"
+              >
+                <span class="font-bold text-red-700">
+                  {{ sheet.errorSummary.uniqueConstraintViolation }}
+                </span>
+                <span class="text-xs text-red-600">Unique</span>
+              </div>
+              <div
+                v-if="sheet.errorSummary.filterRuleViolation > 0"
+                class="flex flex-col items-center p-2 bg-orange-50 rounded"
+              >
+                <span class="font-bold text-orange-700">
+                  {{ sheet.errorSummary.filterRuleViolation }}
+                </span>
+                <span class="text-xs text-orange-600">Filter</span>
+              </div>
+              <div
+                v-if="sheet.errorSummary.invalidValue > 0"
+                class="flex flex-col items-center p-2 bg-red-50 rounded"
+              >
+                <span class="font-bold text-red-700">
+                  {{ sheet.errorSummary.invalidValue }}
+                </span>
+                <span class="text-xs text-red-600">Invalid</span>
+              </div>
+            </div>
+
+            <div v-if="sheet.errors && sheet.errors.length > 0">
+              <div class="px-4 py-2 text-sm font-medium text-nc-content-gray border-b border-nc-border-gray-medium">
+                Error Details ({{ sheet.errors.length }} errors)
+              </div>
+              <div
+                class="max-h-64 overflow-y-auto"
+              >
+                <div
+                  v-for="(error, idx) in sheet.errors.slice(0, 100)"
+                  :key="idx"
+                  class="px-4 py-2 border-b border-nc-border-gray-light last:border-b-0 hover:bg-nc-bg-gray-extralight"
+                >
+                  <div
+                    class="flex items-start gap-2 cursor-pointer"
+                    @click="toggleErrorRow(error.rowNumber)"
+                  >
+                    <GeneralIcon
+                      :icon="expandedErrorRows.has(error.rowNumber) ? 'chevronDown' : 'chevronRight'"
+                      class="w-4 h-4 text-nc-content-gray-subtle flex-shrink-0 mt-0.5"
+                    />
+                    <div class="flex-1 min-w-0">
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs text-nc-content-gray-subtle">
+                          Row {{ error.rowNumber }}
+                        </span>
+                        <span
+                          class="text-xs px-2 py-0.5 rounded"
+                          :class="
+                            error.errorType === 'required_field_missing' || error.errorType === 'filter_rule_violation'
+                              ? 'bg-orange-100 text-orange-700'
+                              : 'bg-red-100 text-red-700'
+                          "
+                        >
+                          {{ getErrorTypeLabel(error.errorType) }}
+                        </span>
+                        <span
+                          v-if="error.columnName"
+                          class="text-xs text-nc-content-brand"
+                        >
+                          Column: {{ error.columnName }}
+                        </span>
+                      </div>
+                      <div class="text-sm text-nc-content-gray mt-1">
+                        {{ error.message }}
+                      </div>
+                      <div
+                        v-if="expandedErrorRows.has(error.rowNumber) && error.value !== undefined && error.value !== null"
+                        class="mt-2 p-2 bg-nc-bg-gray-extralight rounded text-xs font-mono text-nc-content-gray-subtle"
+                      >
+                        Value: {{ typeof error.value === 'object' ? JSON.stringify(error.value) : String(error.value) }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  v-if="sheet.errors.length > 100"
+                  class="px-4 py-3 text-center text-sm text-nc-content-gray-subtle"
+                >
+                  ... and {{ sheet.errors.length - 100 }} more errors
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div
+          v-else
+          class="p-4 bg-green-50 rounded-lg text-center"
+        >
+          <GeneralIcon icon="check" class="w-8 h-8 text-green-500 mx-auto mb-2" />
+          <div class="text-green-700 font-medium">
+            All rows passed pre-check!
+          </div>
+          <div class="text-green-600 text-sm mt-1">
+            {{ countTotal(precheckResult.sheets, 'rowsToInsert') }} rows to insert,
+            {{ countTotal(precheckResult.sheets, 'rowsToUpdate') }} rows to update
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-4 border-t border-nc-border-gray-medium">
+          <NcButton
+            type="secondary"
+            size="small"
+            :disabled="precheckLoading || isImporting"
+            @click="cancelPrecheck"
+          >
+            Cancel
+          </NcButton>
+          <NcButton
+            type="primary"
+            size="small"
+            :loading="isImporting"
+            :disabled="countTotal(precheckResult.sheets, 'rowsFailed') > 0"
+            @click="confirmImport"
+          >
+            {{ countTotal(precheckResult.sheets, 'rowsFailed') > 0 ? 'Fix Errors First' : 'Confirm Import' }}
+          </NcButton>
+        </div>
+      </div>
+    </a-modal>
   </div>
 </template>
 

@@ -13,6 +13,7 @@ const {
   showBackBtn,
   wrapClassName = '',
   showSourceSelector = true,
+  viewId,
   ...rest
 } = defineProps<Props>()
 
@@ -31,6 +32,7 @@ interface Props {
   showBackBtn?: boolean
   wrapClassName?: string
   showSourceSelector?: boolean
+  viewId?: string
 }
 
 enum ImportTypeTabs {
@@ -583,6 +585,7 @@ watch(
           :base-id="baseId"
           :source-id="sourceIdRef"
           :table-icon="importMeta.icon"
+          :view-id="viewId"
           class="nc-quick-import-template-editor"
           @import="handleImport"
           @error="onError"
