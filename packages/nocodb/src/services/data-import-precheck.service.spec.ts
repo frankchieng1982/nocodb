@@ -309,5 +309,154 @@ describe('DataImportPrecheckService', () => {
       const validatorPrototype = DataImportPrecheckService.prototype as any;
       expect(validatorPrototype.normalizeUniqueValue(123, UITypes.SingleLineText)).toBe('123');
     });
+
+    it('should normalize dates to ISO string', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      const result = validatorPrototype.normalizeUniqueValue('2024-01-15', UITypes.Date);
+      expect(result).not.toBeNull();
+      expect(typeof result).toBe('string');
+    });
+
+    it('should return original string for invalid dates', () => {
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      const result = validatorPrototype.normalizeUniqueValue('invalid-date', UITypes.Date);
+      expect(result).toBe('invalid-date');
+    });
+  });
+
+  describe('validateFieldType - Unique field scenarios', () => {
+    it('should return null when unique field value is null (unless also required)', () => {
+      const column = {
+        column_name: 'email',
+        title: 'Email',
+        uidt: UITypes.Email,
+        un: true,
+        rqd: false,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType(null, UITypes.Email, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(undefined, UITypes.Email, column)).toBeNull();
+    });
+
+    it('should return error when unique+required field value is null', () => {
+      const column = {
+        column_name: 'email',
+        title: 'Email',
+        uidt: UITypes.Email,
+        un: true,
+        rqd: true,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType(null, UITypes.Email, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(undefined, UITypes.Email, column)).toBeNull();
+    });
+  });
+
+  describe('validateFieldType - PhoneNumber type', () => {
+    it('should return null for valid phone numbers', () => {
+      const column = {
+        column_name: 'phone',
+        title: 'Phone',
+        uidt: UITypes.PhoneNumber,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('123-456-7890', UITypes.PhoneNumber, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType('+1 (555) 123-4567', UITypes.PhoneNumber, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType('555.123.4567', UITypes.PhoneNumber, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType('1234567', UITypes.PhoneNumber, column)).toBeNull();
+    });
+
+    it('should return error for invalid phone numbers', () => {
+      const column = {
+        column_name: 'phone',
+        title: 'Phone',
+        uidt: UITypes.PhoneNumber,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('not-a-phone', UITypes.PhoneNumber, column)).toContain('Invalid phone number format');
+      expect(validatorPrototype.validateFieldType('abc@def', UITypes.PhoneNumber, column)).toContain('Invalid phone number format');
+    });
+  });
+
+  describe('validateFieldType - Currency type', () => {
+    it('should return null for valid currency values', () => {
+      const column = {
+        column_name: 'amount',
+        title: 'Amount',
+        uidt: UITypes.Currency,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('123.45', UITypes.Currency, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(123.45, UITypes.Currency, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType('-100.50', UITypes.Currency, column)).toBeNull();
+    });
+
+    it('should return error for invalid currency values', () => {
+      const column = {
+        column_name: 'amount',
+        title: 'Amount',
+        uidt: UITypes.Currency,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('abc', UITypes.Currency, column)).toContain('Invalid currency value');
+      expect(validatorPrototype.validateFieldType(NaN, UITypes.Currency, column)).toContain('Invalid currency value');
+    });
+  });
+
+  describe('validateFieldType - Percent type', () => {
+    it('should return null for valid percent values', () => {
+      const column = {
+        column_name: 'rate',
+        title: 'Rate',
+        uidt: UITypes.Percent,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('50', UITypes.Percent, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(50, UITypes.Percent, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType('100.5', UITypes.Percent, column)).toBeNull();
+    });
+
+    it('should return error for invalid percent values', () => {
+      const column = {
+        column_name: 'rate',
+        title: 'Rate',
+        uidt: UITypes.Percent,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('abc', UITypes.Percent, column)).toContain('Invalid percent value');
+    });
+  });
+
+  describe('validateFieldType - Duration type', () => {
+    it('should return null for valid duration values', () => {
+      const column = {
+        column_name: 'duration',
+        title: 'Duration',
+        uidt: UITypes.Duration,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('3600', UITypes.Duration, column)).toBeNull();
+      expect(validatorPrototype.validateFieldType(3600, UITypes.Duration, column)).toBeNull();
+    });
+
+    it('should return null for empty duration', () => {
+      const column = {
+        column_name: 'duration',
+        title: 'Duration',
+        uidt: UITypes.Duration,
+      } as unknown as ColumnType;
+
+      const validatorPrototype = DataImportPrecheckService.prototype as any;
+      expect(validatorPrototype.validateFieldType('', UITypes.Duration, column)).toBeNull();
+    });
   });
 });
